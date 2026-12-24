@@ -41,6 +41,61 @@
       document.head.appendChild(s);
     }
   </script>
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    window.__DropLifeCloud = {
+      enabled: false,
+      db: null,
+      appId: typeof __app_id !== 'undefined' ? __app_id : 'droplife-bd',
+      docRef: null,
+      async init() {
+        try {
+          if (typeof __firebase_config === 'undefined' || !__firebase_config) return false;
+          const firebaseConfig = JSON.parse(__firebase_config);
+          const app = initializeApp(firebaseConfig);
+          const auth = getAuth(app);
+          const db = getFirestore(app);
+          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+            await signInWithCustomToken(auth, __initial_auth_token);
+          } else {
+            await signInAnonymously(auth);
+          }
+          if (!auth.currentUser) return false;
+          this.db = db;
+          this.docRef = doc(db, 'artifacts', this.appId, 'public', 'data', 'droplife_state');
+          this.enabled = true;
+          return true;
+        } catch (err) {
+          this.enabled = false;
+          return false;
+        }
+      },
+      subscribe(onData, onError) {
+        if (!this.enabled || !this.docRef) return () => {};
+        return onSnapshot(
+          this.docRef,
+          (snap) => {
+            if (snap.exists()) onData(snap.data());
+          },
+          (err) => {
+            if (onError) onError(err);
+          }
+        );
+      },
+      async save(payload) {
+        if (!this.enabled || !this.docRef) return false;
+        try {
+          await setDoc(this.docRef, payload, { merge: true });
+          return true;
+        } catch (err) {
+          return false;
+        }
+      }
+    };
+  </script>
 
   <style>
     html, body {
@@ -77,13 +132,9 @@
       box-shadow: 0 10px 24px -8px rgba(215, 25, 53, 0.14);
     }
     .scroll-reveal {
-      opacity: 0;
-      transform: translateY(20px);
-      transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1), transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .scroll-reveal.is-visible {
       opacity: 1;
       transform: translateY(0);
+      transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1), transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
     }
     button:active {
       transform: scale(0.97);
@@ -391,12 +442,12 @@
       const [donors, setDonors] = useState(() => loadStored(STORAGE_KEYS.DONORS, INITIAL_DONORS));
       const [donorAccounts, setDonorAccounts] = useState(() => loadStored(STORAGE_KEYS.DONOR_ACCOUNTS, []));
       const [requests, setRequests] = useState(() => loadStored(STORAGE_KEYS.REQUESTS, INITIAL_REQUESTS));
-      const [totalCompletedDonations, setTotalCompletedDonations] = useState(() =>
-        loadStored(STORAGE_KEYS.COMPLETED_DONATIONS, 5)
-      );
-
+      const [completedRecords, setCompletedRecords] = useState(() => loadStored('droplife_completed_records_v1', []));
+      const totalCompletedDonations = completedRecords.length;
+      const [cloudStatus, setCloudStatus] = useState('local');
       const [searchQuery, setSearchQuery] = useState('');
       const [selectedGroup, setSelectedGroup] = useState('');
+      const [inquiryQuery, setInquiryQuery] = useState('');
       const [selectedDivision, setSelectedDivision] = useState('');
       const [selectedDistrict, setSelectedDistrict] = useState('');
       const [selectedUpazila, setSelectedUpazila] = useState('');
@@ -415,6 +466,23 @@
       const [userLoginForm, setUserLoginForm] = useState({ phone: '', password: '' });
       const [showUserLoginPass, setShowUserLoginPass] = useState(false);
       const [showReqForm, setShowReqForm] = useState(false);
+      const [reqForm, setReqForm] = useState({
+        bloodGroup: 'O+',
+        hospital: '',
+        district: 'ফেনী',
+        upazila: '',
+        bags: 1,
+        category: 'জরুরি',
+        contact: '',
+      });
+
+      const showToastMessage = (msg) => {
+        setToast(msg);
+        window.clearTimeout(window.__dropLifeToastTimer);
+        window.__dropLifeToastTimer = window.setTimeout(() => {
+          setToast(null);
+        }, 3200);
+      };
 
       const [adminAccounts, setAdminAccounts] = useState(() => {
         const saved = loadStored(STORAGE_KEYS.ADMIN_ACCOUNTS, null);
@@ -452,41 +520,129 @@
       useEffect(() => { saveStored(STORAGE_KEYS.DONORS, donors); }, [donors]);
       useEffect(() => { saveStored(STORAGE_KEYS.DONOR_ACCOUNTS, donorAccounts); }, [donorAccounts]);
       useEffect(() => { saveStored(STORAGE_KEYS.REQUESTS, requests); }, [requests]);
-      useEffect(() => { saveStored(STORAGE_KEYS.COMPLETED_DONATIONS, totalCompletedDonations); }, [totalCompletedDonations]);
-
       useEffect(() => {
-        if (activeTab !== 'admin' && adminSession) {
-          addLog('অ্যাডমিন প্যানেল থেকে বের হওয়ায় স্বয়ংক্রিয়ভাবে লগ-আউট হয়েছে।');
+        saveStored('droplife_completed_records_v1', completedRecords);
+        saveStored(STORAGE_KEYS.COMPLETED_DONATIONS, completedRecords.length);
+      }, [completedRecords]);
+      useEffect(() => {
+        if (!adminSession) return;
+
+        const forceAdminLogout = (reason) => {
+          addLog(reason, adminSession);
           setAdminSession(null);
-        }
-      }, [activeTab, adminSession]);
+          setAdminTab('overview');
+        };
 
-      // স্ক্রল করার সাথে সাথে সেকশনগুলো স্মুথভাবে দেখানোর জন্য IntersectionObserver
-      useEffect(() => {
-        const els = document.querySelectorAll('.scroll-reveal');
-        if (!('IntersectionObserver' in window)) {
-          els.forEach((el) => el.classList.add('is-visible'));
+        if (activeTab !== 'admin') {
+          forceAdminLogout('অ্যাডমিন প্যানেল থেকে অন্য ট্যাবে যাওয়ায় স্বয়ংক্রিয়ভাবে লগ-আউট হয়েছে।');
           return;
         }
-        const observer = new IntersectionObserver(
-          (entries) => {
-            entries.forEach((entry) => {
-              if (entry.isIntersecting) {
-                entry.target.classList.add('is-visible');
-                observer.unobserve(entry.target);
-              }
-            });
-          },
-          { threshold: 0.12 }
-        );
-        els.forEach((el) => observer.observe(el));
-        return () => observer.disconnect();
-      }, [activeTab]);
 
-      const showToastMessage = (msg) => {
-        setToast(msg);
-        window.clearTimeout(window.__dropLifeToastTimer);
-        window.__dropLifeToastTimer = window.setTimeout(() => setToast(null), 3200);
+        const handleVisibilityChange = () => {
+          if (document.hidden) {
+            forceAdminLogout('অ্যাডমিন ট্যাব লুকানো/পরিবর্তিত হওয়ায় স্বয়ংক্রিয়ভাবে লগ-আউট হয়েছে।');
+          }
+        };
+
+        const handlePageExit = () => {
+          setAdminSession(null);
+          setAdminTab('overview');
+        };
+
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        window.addEventListener('pagehide', handlePageExit);
+        window.addEventListener('beforeunload', handlePageExit);
+
+        return () => {
+          document.removeEventListener('visibilitychange', handleVisibilityChange);
+          window.removeEventListener('pagehide', handlePageExit);
+          window.removeEventListener('beforeunload', handlePageExit);
+        };
+      }, [activeTab, adminSession]);
+
+      useEffect(() => {
+        let unsubscribe = () => {};
+        let active = true;
+        if (!window.__dropLifeDeviceId) window.__dropLifeDeviceId = `dev-${Math.random().toString(36).slice(2, 9)}`;
+
+        const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('droplife_sync_v1') : null;
+        const applyRemoteState = (data) => {
+          if (!active || !data || data.__sourceDevice === window.__dropLifeDeviceId) return;
+          if (Array.isArray(data.donors)) setDonors(data.donors);
+          if (Array.isArray(data.requests)) setRequests(data.requests);
+          if (Array.isArray(data.completedRecords)) setCompletedRecords(data.completedRecords);
+          if (Array.isArray(data.reports)) setReports(data.reports);
+        };
+
+        if (channel) {
+          channel.onmessage = (ev) => applyRemoteState(ev.data);
+        }
+
+        const handleStorage = (ev) => {
+          if (!ev || !ev.key) return;
+          if (ev.key === STORAGE_KEYS.DONORS) setDonors(loadStored(STORAGE_KEYS.DONORS, INITIAL_DONORS));
+          if (ev.key === STORAGE_KEYS.REQUESTS) setRequests(loadStored(STORAGE_KEYS.REQUESTS, INITIAL_REQUESTS));
+          if (ev.key === 'droplife_completed_records_v1') setCompletedRecords(loadStored('droplife_completed_records_v1', []));
+          if (ev.key === STORAGE_KEYS.REPORTS) setReports(loadStored(STORAGE_KEYS.REPORTS, []));
+        };
+        window.addEventListener('storage', handleStorage);
+
+        (async () => {
+          const cloud = window.__DropLifeCloud;
+          if (!cloud || !(await cloud.init()) || !active) return;
+          setCloudStatus('synced');
+          unsubscribe = cloud.subscribe(
+            (data) => applyRemoteState(data),
+            () => setCloudStatus('local')
+          );
+        })();
+        return () => {
+          active = false;
+          unsubscribe();
+          window.removeEventListener('storage', handleStorage);
+          if (channel) channel.close();
+        };
+      }, []);
+
+      const pushCloudState = (patch = {}) => {
+        if (!window.__dropLifeDeviceId) window.__dropLifeDeviceId = `dev-${Math.random().toString(36).slice(2, 9)}`;
+        const payload = {
+          donors,
+          requests,
+          completedRecords,
+          totalCompletedDonations: completedRecords.length,
+          reports,
+          __sourceDevice: window.__dropLifeDeviceId,
+          updatedAt: Date.now(),
+          ...patch,
+        };
+        try {
+          if (typeof BroadcastChannel !== 'undefined') {
+            const ch = new BroadcastChannel('droplife_sync_v1');
+            ch.postMessage(payload);
+            ch.close();
+          }
+        } catch (e) {}
+
+        const cloud = window.__DropLifeCloud;
+        if (!cloud || !cloud.enabled) return;
+        cloud.save(payload);
+      };
+
+      const syncCompletedDonationsEverywhere = (nextRecords, nextRequests = null) => {
+        const nextTotal = nextRecords.length;
+        setCompletedRecords(nextRecords);
+        saveStored('droplife_completed_records_v1', nextRecords);
+        saveStored(STORAGE_KEYS.COMPLETED_DONATIONS, nextTotal);
+        if (Array.isArray(nextRequests)) {
+          setRequests(nextRequests);
+          saveStored(STORAGE_KEYS.REQUESTS, nextRequests);
+        }
+        pushCloudState({
+          completedRecords: nextRecords,
+          totalCompletedDonations: nextTotal,
+          ...(Array.isArray(nextRequests) ? { requests: nextRequests } : {}),
+        });
       };
 
       const addLog = (action, actor = adminSession) => {
@@ -794,7 +950,22 @@
               : d
           )
         );
-        setTotalCompletedDonations((prev) => prev + 1);
+        const selfRecord = {
+          id: `cmp-user-${Date.now()}`,
+          requestId: null,
+          bloodGroup: user.bloodGroup,
+          category: 'স্বেচ্ছায় দান',
+          hospital: 'প্রোফাইল থেকে আপডেট',
+          district: user.district || 'বাংলাদেশ',
+          upazila: '',
+          bags: 1,
+          contact: user.phone || '',
+          requestedDate: today,
+          completedAt: new Date().toLocaleString('bn-BD'),
+          verifiedBy: user.name,
+        };
+        const nextRecords = [selfRecord, ...completedRecords];
+        syncCompletedDonationsEverywhere(nextRecords);
         showToastMessage('ধন্যবাদ! সফল রক্তদান হিসেবে গণনা করা হয়েছে।');
       };
 
@@ -937,79 +1108,6 @@
                   </div>
                 </section>
 
-                <section className="scroll-reveal grid grid-cols-2 md:grid-cols-4 gap-3">
-                  <button onClick={() => { setOnlyActiveDonors(false); setActiveTab('search'); }} className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm text-center hover:border-[#D71935]/40">
-                    <div className="text-2xl font-extrabold text-[#D71935]">{donors.length}</div>
-                    <div className="text-xs text-gray-500 mt-0.5">নিবন্ধিত ডোনার দেখুন</div>
-                  </button>
-                  <button onClick={() => { setOnlyActiveDonors(true); setActiveTab('search'); }} className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm text-center hover:border-green-400">
-                    <div className="text-2xl font-extrabold text-green-600">{donors.filter((d) => d.available && !isResting(d.lastDonation)).length}</div>
-                    <div className="text-xs text-gray-500 mt-0.5">সক্রিয় ডোনার দেখুন</div>
-                  </button>
-                  <button onClick={() => setActiveTab('requests')} className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm text-center hover:border-amber-400">
-                    <div className="text-2xl font-extrabold text-amber-600">{requests.length}</div>
-                    <div className="text-xs text-gray-500 mt-0.5">সক্রিয় অনুরোধ</div>
-                  </button>
-                  <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm text-center">
-                    <div className="text-2xl font-extrabold text-purple-600">{totalCompletedDonations}</div>
-                    <div className="text-xs text-gray-500 mt-0.5">মোট সফল রক্তদান</div>
-                  </div>
-                </section>
-
-                <section className="scroll-reveal space-y-3">
-                  <h2 className="text-base font-bold text-[#202124]">কীভাবে কাজ করে</h2>
-                  <div className="space-y-3">
-                    <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm flex items-center gap-3.5">
-                      <div className="w-11 h-11 rounded-2xl bg-red-50 text-[#D71935] flex items-center justify-center shrink-0"><Search className="w-5 h-5" /></div>
-                      <div><h3 className="font-bold text-sm">১. রক্তের গ্রুপ ও এলাকা দিন</h3><p className="text-xs text-gray-500 mt-0.5">আপনার আশেপাশের রক্তদাতাদের তালিকা দেখুন।</p></div>
-                    </div>
-                    <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm flex items-center gap-3.5">
-                      <div className="w-11 h-11 rounded-2xl bg-red-50 text-[#D71935] flex items-center justify-center shrink-0"><Heart className="w-5 h-5" /></div>
-                      <div><h3 className="font-bold text-sm">২. সরাসরি কল করুন</h3><p className="text-xs text-gray-500 mt-0.5">লগইন থাকলে ফোন নম্বর দেখে সাথে সাথে কল করতে পারবেন।</p></div>
-                    </div>
-                    <div className="bg-white p-4 rounded-2xl border border-gray-100 shadow-sm flex items-center gap-3.5">
-                      <div className="w-11 h-11 rounded-2xl bg-red-50 text-[#D71935] flex items-center justify-center shrink-0"><CheckCircle2 className="w-5 h-5" /></div>
-                      <div><h3 className="font-bold text-sm">৩. রক্তদান করুন, জীবন বাঁচান</h3><p className="text-xs text-gray-500 mt-0.5">রক্ত দেওয়ার পর প্রোফাইল আপডেট করুন, ব্যাজ জিতুন।</p></div>
-                    </div>
-                  </div>
-                </section>
-
-                <section onClick={() => { setActiveTab('requests'); setShowReqForm(true); }} className="scroll-reveal cursor-pointer bg-[#140B0B] hover:bg-[#1E1010] text-white p-5 rounded-3xl shadow-md flex items-center justify-between gap-4">
-                  <div>
-                    <h3 className="font-bold text-base">রক্তের প্রয়োজন?</h3>
-                    <p className="text-xs text-gray-300 mt-0.5">জরুরি অনুরোধ পোস্ট করুন, আশেপাশের রক্তদাতারা জানবেন</p>
-                  </div>
-                  <div className="w-11 h-11 rounded-2xl bg-[#D71935]/15 flex items-center justify-center shrink-0"><Droplets className="w-6 h-6 text-[#D71935]" /></div>
-                </section>
-
-                <section className="scroll-reveal space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-base font-bold text-[#202124]">সাম্প্রতিক জরুরি অনুরোধ</h2>
-                    <button onClick={() => setActiveTab('requests')} className="text-xs font-semibold text-[#D71935] hover:underline flex items-center gap-0.5">
-                      সবগুলো দেখুন <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                    {requests.slice(0, 2).map((req) => (
-                      <div key={req.id} onClick={() => setActiveTab('requests')} className="cursor-pointer bg-white p-4 rounded-2xl border border-gray-100 shadow-sm space-y-3 hover:border-red-100">
-                        <div className="flex items-start gap-3">
-                          <div className="w-11 h-11 rounded-xl bg-[#D71935] text-white font-bold flex items-center justify-center shrink-0">{req.bloodGroup}</div>
-                          <div>
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${req.category === 'অতি জরুরি' ? 'bg-red-100 text-[#D71935]' : 'bg-amber-100 text-amber-800'}`}>{req.category}</span>
-                              {req.isDemo && <span className="px-2 py-0.5 rounded-full bg-gray-100 text-gray-500 text-[10px]">ডেমো</span>}
-                            </div>
-                            <h3 className="font-bold text-sm mt-1">{req.hospital}</h3>
-                          </div>
-                        </div>
-                        <div className="pt-2 border-t border-gray-100 flex items-center justify-between text-xs">
-                          <span className="text-gray-500 flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />{req.upazila ? `${req.upazila}, ` : ''}{req.district}</span>
-                          <span className="font-semibold text-[#D71935]">{req.bags} ব্যাগ • {req.date}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
                 <section className="grid grid-cols-2 md:grid-cols-4 gap-3">
                   <button onClick={() => { setOnlyActiveDonors(false); setActiveTab('search'); }} className="card-hover bg-white p-4 rounded-2xl border border-gray-100 shadow-sm text-center hover:border-[#D71935]/40">
                     <div className="text-2xl font-extrabold text-[#D71935]">{donors.length}</div>
@@ -1055,6 +1153,34 @@
                   <div className="w-11 h-11 rounded-2xl bg-[#D71935]/15 flex items-center justify-center shrink-0 animate-soft-float"><Droplets className="w-6 h-6 text-[#D71935]" /></div>
                 </section>
 
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-base font-bold text-[#202124]">সাম্প্রতিক জরুরি অনুরোধ</h2>
+                    <button onClick={() => setActiveTab('requests')} className="text-xs font-semibold text-[#D71935] hover:underline flex items-center gap-0.5">
+                      সবগুলো দেখুন <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    {requests.slice(0, 2).map((req) => (
+                      <div key={req.id} onClick={() => setActiveTab('requests')} className="card-hover cursor-pointer bg-white p-4 rounded-2xl border border-gray-100 shadow-sm space-y-3 hover:border-red-100">
+                        <div className="flex items-start gap-3">
+                          <div className="w-11 h-11 rounded-xl bg-[#D71935] text-white font-bold flex items-center justify-center shrink-0">{req.bloodGroup}</div>
+                          <div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${req.category === 'অতি জরুরি' ? 'bg-red-100 text-[#D71935]' : 'bg-amber-100 text-amber-800'}`}>{req.category}</span>
+                              {req.isDemo && <span className="px-2 py-0.5 rounded-full bg-gray-100 text-gray-500 text-[10px]">ডেমো</span>}
+                            </div>
+                            <h3 className="font-bold text-sm mt-1">{req.hospital}</h3>
+                          </div>
+                        </div>
+                        <div className="pt-2 border-t border-gray-100 flex items-center justify-between text-xs">
+                          <span className="text-gray-500 flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />{req.upazila ? `${req.upazila}, ` : ''}{req.district}</span>
+                          <span className="font-semibold text-[#D71935]">{req.bags} ব্যাগ • {req.date}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
               </div>
             )}
 
@@ -1390,6 +1516,7 @@
                     { id: 'overview', label: 'ওভারভিউ', icon: Home, perm: 'overview' },
                     { id: 'donors', label: 'ডোনার ম্যানেজমেন্ট', icon: Users, perm: 'donors' },
                     { id: 'requests', label: 'রক্তের অনুরোধ', icon: AlertCircle, perm: 'requests' },
+                    { id: 'completed', label: 'সফল রক্তদান', icon: CheckCircle2, perm: 'requests' },
                     { id: 'reports', label: 'রিপোর্টস', icon: ShieldAlert, perm: 'reports' },
                     ...(adminSession.role === 'super_admin' ? [{ id: 'subadmins', label: 'সাব-অ্যাডমিন', icon: UserPlus, perm: 'subadmins' }] : []),
                     { id: 'broadcast', label: 'নোটিশ ও ক্যাম্পেইন', icon: Megaphone, perm: 'broadcast' },
@@ -1472,12 +1599,125 @@
                         <div key={r.id} className="p-3.5 rounded-xl border border-gray-100 bg-gray-50 flex flex-wrap items-center justify-between gap-2 text-xs">
                           <div><div className="font-bold">{r.bloodGroup} • {r.hospital} ({r.district})</div><div className="text-gray-500">স্ট্যাটাস: {r.status === 'completed' ? 'সম্পন্ন' : r.status === 'expired' ? 'মেয়াদোত্তীর্ণ' : 'সক্রিয়'}</div></div>
                           <div className="flex items-center gap-1.5">
-                            <button onClick={() => { setRequests((prev) => prev.map((x) => (x.id === r.id ? { ...x, status: 'completed' } : x))); addLog(`রক্তের অনুরোধ সম্পন্ন করা হয়েছে: ${r.hospital}`); }} className="px-2.5 py-1 rounded bg-green-600 text-white font-bold">সম্পন্ন</button>
-                            <button onClick={() => { setRequests((prev) => prev.map((x) => (x.id === r.id ? { ...x, status: 'expired' } : x))); addLog(`রক্তের অনুরোধ মেয়াদোত্তীর্ণ করা হয়েছে: ${r.hospital}`); }} className="px-2.5 py-1 rounded bg-amber-600 text-white font-bold">মেয়াদ শেষ</button>
-                            <button onClick={() => { setRequests((prev) => prev.filter((x) => x.id !== r.id)); addLog(`রক্তের অনুরোধ স্থায়ীভাবে মুছে ফেলা হয়েছে: ${r.hospital}`); showToastMessage('অনুরোধ স্থায়ীভাবে মুছে ফেলা হয়েছে।'); }} className="px-2.5 py-1 rounded bg-[#991b1b] text-white font-bold">ডিলিট</button>
+                            <button
+                              onClick={() => {
+                                const completedAt = new Date().toLocaleString('bn-BD');
+                                const record = {
+                                  id: `cmp-${r.id}-${Date.now()}`,
+                                  requestId: r.id,
+                                  bloodGroup: r.bloodGroup,
+                                  category: r.category,
+                                  hospital: r.hospital,
+                                  district: r.district,
+                                  upazila: r.upazila || '',
+                                  bags: r.bags || 1,
+                                  contact: r.contact || '',
+                                  requestedDate: r.date || 'আজ',
+                                  completedAt,
+                                  verifiedBy: adminSession.username,
+                                };
+                                const nextRequests = requests.filter((x) => x.id !== r.id);
+                                const nextRecords = [record, ...completedRecords];
+                                syncCompletedDonationsEverywhere(nextRecords, nextRequests);
+                                addLog(`অনুরোধ সম্পন্ন হয়ে তালিকা থেকে সরে সফল রক্তদানে যুক্ত হয়েছে: ${r.hospital} (${r.bloodGroup})`);
+                                showToastMessage('অনুরোধটি সফল রক্তদানে সরিয়ে নেওয়া হয়েছে!');
+                              }}
+                              className="px-2.5 py-1 rounded bg-green-600 text-white font-bold"
+                            >
+                              সম্পন্ন
+                            </button>
+                            <button onClick={() => { const nextRequests = requests.map((x) => (x.id === r.id ? { ...x, status: 'expired' } : x)); setRequests(nextRequests); pushCloudState({ requests: nextRequests }); addLog(`রক্তের অনুরোধ মেয়াদোত্তীর্ণ করা হয়েছে: ${r.hospital}`); }} className="px-2.5 py-1 rounded bg-amber-600 text-white font-bold">মেয়াদ শেষ</button>
+                            <button onClick={() => { const nextRequests = requests.filter((x) => x.id !== r.id); setRequests(nextRequests); pushCloudState({ requests: nextRequests }); addLog(`রক্তের অনুরোধ স্থায়ীভাবে মুছে ফেলা হয়েছে: ${r.hospital}`); showToastMessage('অনুরোধ স্থায়ীভাবে মুছে ফেলা হয়েছে।'); }} className="px-2.5 py-1 rounded bg-[#991b1b] text-white font-bold">ডিলিট</button>
                           </div>
                         </div>
                       ))}
+                    </div>
+                  </div>
+                )}
+
+                {adminTab === 'completed' && hasPermission('requests') && (
+                  <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-bold text-sm">সফল রক্তদান আর্কাইভ ও ইনকোয়ারি</h3>
+                        <p className="text-xs text-gray-500">মোট সফল রক্তদান (এন্ট্রি): {totalCompletedDonations}টি • সিঙ্ক: {cloudStatus === 'synced' ? 'লাইভ ক্লাউড' : 'লোকাল / ট্যাব অটো-সিঙ্ক'}</p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                        <input
+                          type="text"
+                          placeholder="হাসপাতাল, গ্রুপ, জেলা বা নম্বর দিয়ে খুঁজুন..."
+                          value={inquiryQuery}
+                          onChange={(e) => setInquiryQuery(e.target.value)}
+                          className="px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 text-xs flex-1 sm:w-64"
+                        />
+                        {(completedRecords.length > 0 || totalCompletedDonations > 0) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmDialog({
+                                message: 'সকল সফল রক্তদানের রেকর্ড মুছে মোট সংখ্যা ০ করতে চান?',
+                                onConfirm: () => {
+                                  syncCompletedDonationsEverywhere([]);
+                                  addLog('সকল সফল রক্তদানের রেকর্ড মুছে মোট সংখ্যা ০ করা হয়েছে।');
+                                  showToastMessage('সকল সফল রক্তদানের রেকর্ড মুছে ফেলা হয়েছে।');
+                                },
+                              })
+                            }
+                            className="px-3 py-2 rounded-xl bg-red-50 hover:bg-red-100 text-[#991b1b] text-xs font-bold"
+                          >
+                            সব রিসেট (০)
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="space-y-2.5">
+                      {completedRecords
+                        .filter((rec) => {
+                          const q = inquiryQuery.trim().toLowerCase();
+                          if (!q) return true;
+                          return [rec.hospital, rec.bloodGroup, rec.district, rec.upazila, rec.contact, rec.completedAt]
+                            .filter(Boolean)
+                            .some((v) => String(v).toLowerCase().includes(q));
+                        })
+                        .map((rec) => (
+                          <div key={rec.id} className="p-3.5 rounded-xl border border-green-100 bg-green-50/40 text-xs space-y-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-bold text-[#202124]">{rec.bloodGroup} • {rec.hospital}</span>
+                              <div className="flex items-center gap-2">
+                                <span className="px-2 py-0.5 rounded-full bg-green-100 text-green-800 font-bold">{rec.bags} ব্যাগ সম্পন্ন</span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmDialog({
+                                      message: `"${rec.hospital}"-এর সফল রক্তদান রেকর্ডটি ডিলিট করবেন?`,
+                                      onConfirm: () => {
+                                        const nextRecords = completedRecords.filter((x) => x.id !== rec.id);
+                                        syncCompletedDonationsEverywhere(nextRecords);
+                                        addLog(`সফল রক্তদান রেকর্ড ডিলিট করা হয়েছে: ${rec.hospital} (${rec.bloodGroup})`);
+                                        showToastMessage('রেকর্ড ডিলিট হয়ে মোট সংখ্যা আপডেট হয়েছে।');
+                                      },
+                                    })
+                                  }
+                                  className="px-2 py-0.5 rounded bg-red-50 hover:bg-red-100 text-[#991b1b] font-bold"
+                                >
+                                  ডিলিট
+                                </button>
+                              </div>
+                            </div>
+                            <div className="text-gray-600 flex flex-wrap gap-x-4 gap-y-1">
+                              <span>এলাকা: {rec.upazila ? `${rec.upazila}, ` : ''}{rec.district}</span>
+                              <span>যোগাযোগ: {rec.contact || 'নেই'}</span>
+                              <span>মূল অনুরোধ: {rec.requestedDate}</span>
+                              <span>সম্পন্ন: {rec.completedAt}</span>
+                              <span>ভেরিফায়েড: {rec.verifiedBy}</span>
+                            </div>
+                          </div>
+                        ))}
+                      {completedRecords.length === 0 && (
+                        <div className="text-center py-8 text-xs text-gray-500">
+                          এখনো কোনো অনুরোধ সম্পন্ন হয়নি। অনুরোধ ট্যাবে <strong>সম্পন্ন</strong> চাপলে বিস্তারিত রেকর্ড এখানে জমা হবে।
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
