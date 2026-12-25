@@ -389,25 +389,9 @@
       } catch (e) {}
     };
 
-    const INITIAL_DONORS = [
-      { id: 1, name: 'রাকিবুল হাসান', bloodGroup: 'O+', division: 'চট্টগ্রাম', district: 'ফেনী', upazila: 'ফেনী সদর', area: 'ট্রাংক রোড', phone: '01800-000101', lastDonation: '2026-06-01', available: true, isDemo: true },
-      { id: 2, name: 'তানিয়া আক্তার', bloodGroup: 'A+', division: 'চট্টগ্রাম', district: 'ফেনী', upazila: 'দাগনভূঞা', area: 'বাজার এলাকা', phone: '01800-000102', lastDonation: '2026-11-15', available: true, isDemo: true },
-      { id: 3, name: 'মাহমুদুল ইসলাম', bloodGroup: 'B+', division: 'চট্টগ্রাম', district: 'ফেনী', upazila: 'ছাগলনাইয়া', area: 'সদর', phone: '01800-000103', lastDonation: '2026-05-10', available: true, isDemo: true },
-      { id: 4, name: 'নুসরাত জাহান', bloodGroup: 'AB+', division: 'চট্টগ্রাম', district: 'লক্ষ্মীপুর', upazila: 'লক্ষ্মীপুর সদর', area: 'ঝুমুর', phone: '01800-000104', lastDonation: '2026-07-20', available: true, isDemo: true },
-      { id: 5, name: 'সাজ্জাদ হোসেন', bloodGroup: 'O-', division: 'চট্টগ্রাম', district: 'লক্ষ্মীপুর', upazila: 'রায়পুর', area: 'সদর', phone: '01800-000105', lastDonation: '2026-12-01', available: true, isDemo: true },
-      { id: 6, name: 'ফারহানা ইয়াসমিন', bloodGroup: 'A-', division: 'চট্টগ্রাম', district: 'লক্ষ্মীপুর', upazila: 'রামগঞ্জ', area: 'সদর', phone: '01800-000106', lastDonation: '2026-04-05', available: true, isDemo: true },
-      { id: 7, name: 'ইমরান চৌধুরী', bloodGroup: 'B+', division: 'চট্টগ্রাম', district: 'চট্টগ্রাম', upazila: 'পাঁচলাইশ', area: 'জিইসি', phone: '01800-000107', lastDonation: '2026-08-01', available: true, isDemo: true },
-      { id: 8, name: 'সুমাইয়া রহমান', bloodGroup: 'O+', division: 'চট্টগ্রাম', district: 'চট্টগ্রাম', upazila: 'হালিশহর', area: 'এ ব্লক', phone: '01800-000108', lastDonation: '2026-11-28', available: true, isDemo: true },
-      { id: 9, name: 'আরিফুল হক', bloodGroup: 'AB-', division: 'চট্টগ্রাম', district: 'চট্টগ্রাম', upazila: 'কোতোয়ালী', area: 'আন্দরকিল্লা', phone: '01800-000109', lastDonation: '2026-03-18', available: true, isDemo: true },
-      { id: 10, name: 'মেহেদী হাসান', bloodGroup: 'A+', division: 'ঢাকা', district: 'ঢাকা', upazila: 'ধানমন্ডি', area: '২৭ নম্বর', phone: '01800-000110', lastDonation: '2026-06-15', available: true, isDemo: true },
-      { id: 11, name: 'নাফিসা তাবাসসুম', bloodGroup: 'O+', division: 'ঢাকা', district: 'ঢাকা', upazila: 'মিরপুর', area: 'মিরপুর-১০', phone: '01800-000111', lastDonation: '2026-11-20', available: true, isDemo: true },
-      { id: 12, name: 'শাফায়েত কবির', bloodGroup: 'B-', division: 'ঢাকা', district: 'ঢাকা', upazila: 'উত্তরা', area: 'সেক্টর-৭', phone: '01800-000112', lastDonation: '2026-05-01', available: true, isDemo: true },
-    ];
+    const INITIAL_DONORS = [];
 
-    const INITIAL_REQUESTS = [
-      { id: 1, bloodGroup: 'O+', category: 'অতি জরুরি', isDemo: true, hospital: 'ফেনী সদর হাসপাতাল', upazila: 'ফেনী সদর', district: 'ফেনী', bags: 2, date: 'আজ', contact: '01800-000001' },
-      { id: 2, bloodGroup: 'A+', category: 'জরুরি', isDemo: true, hospital: 'ঢাকা মেডিকেল কলেজ হাসপাতাল', upazila: 'শাহবাগ', district: 'ঢাকা', bags: 1, date: 'আগামীকাল', contact: '01800-000002' },
-    ];
+    const INITIAL_REQUESTS = [];
 
     const DropLifeLogo = ({ size = 'sm' }) => {
       const isSmall = size === 'sm';
@@ -795,6 +779,7 @@
 
       const filteredDonors = useMemo(() => {
         return donors.filter((d) => {
+          if (d.suspended) return false;
           const matchGroup = selectedGroup ? d.bloodGroup === selectedGroup : true;
           const matchDiv = selectedDivision ? d.division === selectedDivision : true;
           const matchDist = selectedDistrict ? d.district === selectedDistrict : true;
@@ -919,7 +904,10 @@
           return showToastMessage('আপনার নাম্বারটি ভুল, সঠিক নাম্বার যুক্ত করুন।');
         }
         const newReq = { id: Date.now(), ...reqForm, contact: cleanedPhone, date: 'আজ', isDemo: false };
-        setRequests((prev) => [newReq, ...prev]);
+        const nextRequests = [newReq, ...requests];
+        setRequests(nextRequests);
+        saveStored(STORAGE_KEYS.REQUESTS, nextRequests);
+        pushCloudState({ requests: nextRequests });
         setNotifications((prev) => [{ id: `notif-${Date.now()}`, title: `🚨 জরুরি ${newReq.bloodGroup} রক্তের অনুরোধ`, message: `${newReq.hospital}, ${newReq.district}-এ ${newReq.bags} ব্যাগ রক্ত প্রয়োজন।`, time: 'এইমাত্র', read: false }, ...prev]);
         setShowReqForm(false);
         setReqForm({ bloodGroup: 'O+', hospital: '', district: 'ফেনী', upazila: '', bags: 1, category: 'জরুরি', contact: '' });
@@ -1573,10 +1561,10 @@
                                 </td>
                                 <td className="p-2.5">
                                   <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                                    <button onClick={() => { setDonors((prev) => prev.map((x) => (x.id === d.id ? { ...x, verified: !x.verified } : x))); addLog(`${d.name}-এর ভেরিফিকেশন পরিবর্তন করা হয়েছে।`); }} className="px-2 py-1 rounded bg-green-50 text-green-700 font-bold">ভেরিফাই</button>
-                                    <button onClick={() => { setDonors((prev) => prev.map((x) => (x.id === d.id ? { ...x, suspended: !x.suspended, available: x.suspended } : x))); addLog(`${d.name}-কে ${d.suspended ? 'চালু' : 'স্থগিত'} করা হয়েছে।`); }} className="px-2 py-1 rounded bg-amber-50 text-amber-800 font-bold">{d.suspended ? 'চালু' : 'স্থগিত'}</button>
-                                    <button onClick={() => { setDonors((prev) => prev.map((x) => (x.id === d.id ? { ...x, lastDonation: '' } : x))); addLog(`${d.name}-এর ৯০ দিনের বিশ্রাম রিসেট করা হয়েছে।`); }} className="px-2 py-1 rounded bg-blue-50 text-blue-700 font-bold">রিসেট</button>
-                                    <button onClick={() => setConfirmDialog({ message: `আপনি কি নিশ্চিতভাবে "${d.name}" অ্যাকাউন্টটি স্থায়ীভাবে মুছে ফেলতে চান?`, onConfirm: () => { setDonors((prev) => prev.filter((x) => x.id !== d.id)); addLog(`ডোনার অ্যাকাউন্ট স্থায়ীভাবে মুছে ফেলা হয়েছে: ${d.name}`); showToastMessage('ডোনার অ্যাকাউন্ট স্থায়ীভাবে মুছে ফেলা হয়েছে।'); } })} className="px-2 py-1 rounded bg-red-50 text-[#991b1b] font-bold">ডিলিট</button>
+                                    <button onClick={() => { const nextDonors = donors.map((x) => (x.id === d.id ? { ...x, verified: !x.verified } : x)); setDonors(nextDonors); saveStored(STORAGE_KEYS.DONORS, nextDonors); pushCloudState({ donors: nextDonors }); addLog(`${d.name}-এর ভেরিফিকেশন পরিবর্তন করা হয়েছে।`); }} className="px-2 py-1 rounded bg-green-50 text-green-700 font-bold">ভেরিফাই</button>
+                                    <button onClick={() => { const nextDonors = donors.map((x) => (x.id === d.id ? { ...x, suspended: !x.suspended, available: x.suspended } : x)); setDonors(nextDonors); saveStored(STORAGE_KEYS.DONORS, nextDonors); pushCloudState({ donors: nextDonors }); addLog(`${d.name}-কে ${d.suspended ? 'চালু' : 'স্থগিত'} করা হয়েছে।`); }} className="px-2 py-1 rounded bg-amber-50 text-amber-800 font-bold">{d.suspended ? 'চালু' : 'স্থগিত'}</button>
+                                    <button onClick={() => { const nextDonors = donors.map((x) => (x.id === d.id ? { ...x, lastDonation: '' } : x)); setDonors(nextDonors); saveStored(STORAGE_KEYS.DONORS, nextDonors); pushCloudState({ donors: nextDonors }); addLog(`${d.name}-এর ৯০ দিনের বিশ্রাম রিসেট করা হয়েছে।`); }} className="px-2 py-1 rounded bg-blue-50 text-blue-700 font-bold">রিসেট</button>
+                                    <button onClick={() => setConfirmDialog({ message: `আপনি কি নিশ্চিতভাবে "${d.name}" অ্যাকাউন্টটি স্থায়ীভাবে মুছে ফেলতে চান?`, onConfirm: () => { const nextDonors = donors.filter((x) => x.id !== d.id); setDonors(nextDonors); saveStored(STORAGE_KEYS.DONORS, nextDonors); pushCloudState({ donors: nextDonors }); addLog(`ডোনার অ্যাকাউন্ট স্থায়ীভাবে মুছে ফেলা হয়েছে: ${d.name}`); showToastMessage('ডোনার অ্যাকাউন্ট স্থায়ীভাবে মুছে ফেলা হয়েছে।'); } })} className="px-2 py-1 rounded bg-red-50 text-[#991b1b] font-bold">ডিলিট</button>
                                   </div>
                                 </td>
                               </tr>
